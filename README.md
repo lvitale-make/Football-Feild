@@ -1,2 +1,38 @@
 # Football-Feild
-DCF, Comps &amp; Precedants Valuation tool
+
+DCF, Comps & Precedents Valuation tool
+
+Type in a ticker and the tool pulls the company's financials straight from SEC EDGAR (10-K / 10-Q). Set your value drivers, and it builds the DCF and plots the valuation range on a football field chart.
+
+## What's built (v1 — DCF)
+
+- **Auto data pull:** revenue, EBIT, D&A, CapEx, taxes, interest, cash, debt and shares from SEC EDGAR (free, no API key); price, 52-week range and beta from Yahoo Finance
+- **Value drivers you set:** revenue growth (Year 1 → final year fade), EBIT margin, tax rate, D&A, CapEx, NWC, WACC (built with CAPM or typed in, including the interest rate / cost of debt), perpetuity growth rate and exit multiple. Defaults come from the company's own history
+- **Model:** 3–10 year unlevered FCF build, mid-year convention, perpetuity growth and exit multiple terminal values, EV → equity bridge
+- **Range:** WACC × growth and WACC × exit multiple sensitivity tables
+- **Football field:** low–high implied share price for each DCF method, with the base case, current price and 52-week range
+
+Coming next: comparable companies, then precedent transactions.
+
+## Files
+
+- `app.py` — the Streamlit interface
+- `dcf.py` — DCF math
+- `edgar.py` — SEC EDGAR and market data pull
+
+## Run it
+
+Live on Streamlit Community Cloud: connect this repo at [share.streamlit.io](https://share.streamlit.io), main file `app.py`.
+
+Add this under **Settings → Secrets** so the SEC accepts the requests (they ask for a name and email):
+
+```toml
+SEC_USER_AGENT = "Your Name your-email@example.com"
+```
+
+Locally:
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
