@@ -13,7 +13,16 @@ Type in a ticker and the tool pulls the company's financials straight from SEC E
 - **Football field:** exit-multiple bar spans the peer 25th–75th percentile with the median marked; perpetuity bar spans the WACC and growth sensitivity with the base case marked; plus the 52-week range and current price
 - **Reality check:** the WACC, perpetuity growth and exit multiple that today's share price implies
 
-Coming next: comparable companies, then precedent transactions.
+## Comparable companies
+
+- Peers pre-selected from the same industry and sector, within 10x of the company's market cap; tick or untick any of them, or add tickers
+- EV/EBITDA, EV/Revenue and P/E from each company's latest 10-K and today's price, with 25th / median / mean / 75th
+- Pick the multiple, the percentile and an optional premium or discount to peers
+
+## Precedent transactions
+
+- Default: comps EV/EBITDA plus a control premium (30% default, the median US control premium in academic studies), adjustable
+- Or enter your own deals (target, acquirer, year, EV, EBITDA) and use their multiples at the 25th / median / 75th
 
 ## Files
 

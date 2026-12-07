@@ -32,6 +32,7 @@ PRETAX = [
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
 ]
+NET_INCOME = ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"]
 INTEREST = ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"]
 CASH = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
 # Investments that count as cash for the EV bridge (Apple, Alphabet etc. hold most of their cash here)
@@ -155,6 +156,7 @@ def load_company(ticker: str) -> dict:
     tax = annual(facts, TAX)
     pretax = annual(facts, PRETAX)
     interest = annual(facts, INTEREST)
+    net_income = annual(facts, NET_INCOME)
 
     years = sorted(rev)[-5:]
     hist = []
@@ -169,6 +171,7 @@ def load_company(ticker: str) -> dict:
             "tax": _mm(tax.get(y)),
             "pretax": _mm(pretax.get(y)),
             "interest": _mm(interest.get(y)),
+            "net_income": _mm(net_income.get(y)),
         })
 
     cash, cash_date = latest_instant(facts, CASH)
@@ -350,9 +353,9 @@ def peer_multiple(ticker: str) -> dict:
         "EV ($mm)": ev,
         "Revenue ($mm)": last["revenue"],
         "EBITDA ($mm)": ebitda,
-        "EBIT ($mm)": last["ebit"],
+        "Net income ($mm)": last.get("net_income"),
         "EV / Revenue": ev / last["revenue"] if last["revenue"] else None,
-        "EV / EBIT": ev / last["ebit"] if last["ebit"] and last["ebit"] > 0 else None,
+        "P / E": mcap / last["net_income"] if last.get("net_income") and last["net_income"] > 0 else None,
         "EV / EBITDA": ev / ebitda if ebitda and ebitda > 0 else None,
         "Fiscal year": last["fiscal_year_end"],
     }
