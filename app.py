@@ -35,7 +35,7 @@ for _key in list(st.session_state.keys()):
 DEFAULT_RF = 0.0425       # used only if FRED and Yahoo are both unreachable
 DEFAULT_TG = 0.025        # long-run nominal growth, about inflation + real GDP
 DEFAULT_CONTROL = 0.30    # median US control premium (Hanouna, Sarin & Shapiro)
-DATA_VERSION = 8          # bump when edgar.py output changes, so old cached data isn't reused
+DATA_VERSION = 9          # bump when edgar.py output changes, so old cached data isn't reused
 NAVY, BLUE, TEAL, PURPLE, GREY = "#0B3D91", "#5B8BD9", "#1F8A8A", "#5E4B9C", "#C3CCD9"
 INK, MUTED, GOLD, RED = "#14213D", "#6B7A90", "#E0A100", "#B3122E"
 PCTL = {"25th": 0.25, "Median": 0.50, "75th": 0.75}
@@ -90,12 +90,12 @@ class _Incomplete(Exception):
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def get_company(ticker, version=DATA_VERSION):
+def get_company(ticker, version):
     return edgar.load_company(ticker)
 
 
 @st.cache_data(ttl=15 * 60, show_spinner=False)
-def _get_market(ticker, version=DATA_VERSION):
+def _get_market(ticker, version):
     out = edgar.market_data(ticker)
     if not out.get("industry_key"):
         raise _Incomplete(out)
@@ -104,23 +104,23 @@ def _get_market(ticker, version=DATA_VERSION):
 
 def get_market(ticker):
     try:
-        return _get_market(ticker)
+        return _get_market(ticker, DATA_VERSION)
     except _Incomplete as e:
         return e.value
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def get_rf(version=DATA_VERSION):
+def get_rf(version):
     return edgar.risk_free_rate()
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def get_erp(version=DATA_VERSION):
+def get_erp(version):
     return edgar.damodaran_erp()
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def get_beta(ticker, version=DATA_VERSION):
+def get_beta(ticker, version):
     return edgar.regression_beta(ticker)
 
 
@@ -142,7 +142,7 @@ def get_peers(ticker, industry_key, sector_key):
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def get_peer_table(tickers: tuple, version=DATA_VERSION):
+def get_peer_table(tickers: tuple, version):
     def one(t):
         try:
             return edgar.peer_multiple(t)
@@ -271,7 +271,7 @@ co, mkt, err = None, {}, None
 if ticker and not manual:
     with st.spinner(f"Pulling {ticker} from SEC EDGAR..."):
         try:
-            co = get_company(ticker)
+            co = get_company(ticker, DATA_VERSION)
         except Exception as e:
             err = str(e)
         mkt = get_market(ticker)
@@ -319,9 +319,9 @@ own_ni = last.get("net_income") if last else None
 target_metric = {"EV/EBITDA": own_ebitda, "EV/Revenue": base_rev, "P/E": own_ni}
 
 # WACC inputs and where each comes from
-rf_live, rf_src, rf_date = (None, None, None) if manual else get_rf()
-erp_val, erp_date, erp_live = get_erp()
-beta_reg = {} if manual or not co else get_beta(ticker)
+rf_live, rf_src, rf_date = (None, None, None) if manual else get_rf(DATA_VERSION)
+erp_val, erp_date, erp_live = get_erp(DATA_VERSION)
+beta_reg = {} if manual or not co else get_beta(ticker, DATA_VERSION)
 if beta_reg:
     beta_def = round(beta_reg["adjusted"], 2)
     beta_src = f"5-yr monthly regression vs S&P 500, Blume-adjusted (raw {beta_reg['raw']:.2f})"
@@ -351,7 +351,7 @@ if co and not manual:
 added_text = ss(f"addpeers_{k}", "")
 added = [t.strip().upper() for t in added_text.split(",") if t.strip()]
 all_tickers = tuple(dict.fromkeys(pool + [t for t in added if t != ticker]))
-peer_all = get_peer_table(all_tickers) if all_tickers else pd.DataFrame(columns=["Ticker"])
+peer_all = get_peer_table(all_tickers, DATA_VERSION) if all_tickers else pd.DataFrame(columns=["Ticker"])
 if len(peer_all) and "EV / EBITDA" in peer_all:
     cand = peer_all.copy()
     cand["mult"] = pd.to_numeric(cand["EV / EBITDA"], errors="coerce")
