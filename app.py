@@ -18,7 +18,7 @@ st.set_page_config(page_title="Football Field Valuation", page_icon="🏈", layo
 DEFAULT_ERP = 0.05      # equity risk premium, roughly in line with Damodaran's implied ERP
 DEFAULT_RF = 0.0425     # used only if the live 10-yr Treasury yield can't be fetched
 DEFAULT_TG = 0.025      # long-run nominal growth, about inflation + real GDP
-DATA_VERSION = 2        # bump when edgar.py output changes, so old cached data isn't reused
+DATA_VERSION = 3        # bump when edgar.py output changes, so old cached data isn't reused
 
 
 # ---------- data (cached) ----------
@@ -165,10 +165,26 @@ ke = rf + beta * erp
 capm_wacc = (1 - dw) * ke + dw * kd * (1 - tax)
 
 # Peers -> exit multiple
-peer_list_default = ""
+# Candidates come from the same industry and sector; keep the ones closest in size to the target,
+# so a $3T company isn't comped against $300M ones.
+target_mcap = price * shares if price else None
+auto_peers, pool_df = [], pd.DataFrame()
 if co and not manual:
-    with st.spinner("Finding peers..."):
-        peer_list_default = ", ".join(get_peers(ticker, mkt.get("industry_key"), mkt.get("sector_key")))
+    with st.spinner("Finding peers and pulling their financials from EDGAR..."):
+        pool = tuple(get_peers(ticker, mkt.get("industry_key"), mkt.get("sector_key")))
+        if pool:
+            pool_df = get_peer_table(pool)
+    if "EV / EBITDA" in pool_df and "Market cap ($mm)" in pool_df:
+        cand = pool_df.copy()
+        cand["mult"] = pd.to_numeric(cand["EV / EBITDA"], errors="coerce")
+        cand["mc"] = pd.to_numeric(cand["Market cap ($mm)"], errors="coerce")
+        cand = cand[(cand["mult"] > 0) & (cand["mult"] < 75) & (cand["mc"] > 0)]
+        if target_mcap and len(cand):
+            cand["dist"] = np.abs(np.log(cand["mc"] / target_mcap))
+            close = cand[cand["dist"] <= np.log(10)]  # within 10x of the target's size
+            cand = close if len(close) >= 3 else cand.nsmallest(5, "dist")
+        auto_peers = list(cand.sort_values("mc", ascending=False)["Ticker"])[:8]
+peer_list_default = ", ".join(auto_peers)
 peer_text = ss(f"peers_{k}", peer_list_default)
 peer_tickers = tuple(t.strip().upper() for t in peer_text.split(",") if t.strip())
 peer_df = pd.DataFrame()
@@ -307,6 +323,8 @@ st.divider()
 with st.expander(f"🔎 Peers used for the exit multiple ({len(valid)} usable)"):
     st.text_input("Peer tickers (comma-separated — edit to change the comp set)", value=peer_list_default,
                   key=f"peers_{k}")
+    st.caption("Picked automatically: largest companies in the same industry and sector, kept only if "
+               "they're within 10x of this company's market cap.")
     if len(peer_df):
         show = peer_df.copy()
         for c in ["Market cap ($mm)", "EV ($mm)", "Revenue ($mm)", "EBITDA ($mm)"]:

@@ -242,30 +242,32 @@ def risk_free_rate():
         return None
 
 
-def find_peers(ticker: str, industry_key, sector_key, n=8) -> list:
-    """Largest US-listed companies in the same Yahoo industry, topped up from the sector if the
-    industry is thin. Only tickers the SEC knows (so EDGAR has their financials)."""
+def find_peers(ticker: str, industry_key, sector_key, n=16) -> list:
+    """Candidate peers: the largest US-listed companies in the same Yahoo industry, plus the
+    largest in the same sector. The app then keeps the ones closest in size to the target.
+    Only tickers the SEC knows, so EDGAR has their financials."""
     import yfinance as yf
     sec = ticker_map()
     picks = []
 
-    def add_from(df):
+    def add_from(df, limit):
         if df is None or len(df) == 0:
             return
+        added = 0
         for sym in df.index:
             s = str(sym).upper()
             if s != ticker.upper() and s in sec and s not in picks and "." not in s:
                 picks.append(s)
-            if len(picks) >= n:
+                added += 1
+            if added >= limit:
                 break
 
-    try:
-        if industry_key:
-            add_from(yf.Industry(industry_key).top_companies)
-        if len(picks) < 5 and sector_key:
-            add_from(yf.Sector(sector_key).top_companies)
-    except Exception:
-        pass
+    for key, cls in ((industry_key, getattr(yf, "Industry", None)), (sector_key, getattr(yf, "Sector", None))):
+        if key and cls:
+            try:
+                add_from(cls(key).top_companies, n // 2)
+            except Exception:
+                pass
     return picks[:n]
 
 
