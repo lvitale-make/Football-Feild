@@ -11,8 +11,14 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import importlib
+
 import dcf
 import edgar
+
+# The hosting server can keep an older copy of edgar.py in memory after an update; reload if so
+if not hasattr(edgar, "NET_INCOME"):
+    edgar = importlib.reload(edgar)
 
 st.set_page_config(page_title="Football Field | Valuation", page_icon="📈", layout="wide")
 
@@ -29,7 +35,7 @@ for _key in list(st.session_state.keys()):
 DEFAULT_RF = 0.0425       # used only if FRED and Yahoo are both unreachable
 DEFAULT_TG = 0.025        # long-run nominal growth, about inflation + real GDP
 DEFAULT_CONTROL = 0.30    # median US control premium (Hanouna, Sarin & Shapiro)
-DATA_VERSION = 7          # bump when edgar.py output changes, so old cached data isn't reused
+DATA_VERSION = 8          # bump when edgar.py output changes, so old cached data isn't reused
 NAVY, BLUE, TEAL, PURPLE, GREY = "#0B3D91", "#5B8BD9", "#1F8A8A", "#5E4B9C", "#C3CCD9"
 INK, MUTED, GOLD, RED = "#14213D", "#6B7A90", "#E0A100", "#B3122E"
 PCTL = {"25th": 0.25, "Median": 0.50, "75th": 0.75}
@@ -849,6 +855,8 @@ elif method == "Comparable Companies":
             show[c] = np.nan
     for c in cols[3:]:
         show[c] = pd.to_numeric(show[c], errors="coerce")
+    for c in cols[3:8]:
+        show[c] = show[c].round(0)
     st.data_editor(
         show[cols], key=comps_ed_key, hide_index=True, width="stretch", disabled=cols[1:],
         column_config={
