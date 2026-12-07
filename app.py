@@ -18,16 +18,17 @@ st.set_page_config(page_title="Football Field Valuation", page_icon="🏈", layo
 DEFAULT_ERP = 0.05      # equity risk premium, roughly in line with Damodaran's implied ERP
 DEFAULT_RF = 0.0425     # used only if the live 10-yr Treasury yield can't be fetched
 DEFAULT_TG = 0.025      # long-run nominal growth, about inflation + real GDP
+DATA_VERSION = 2        # bump when edgar.py output changes, so old cached data isn't reused
 
 
 # ---------- data (cached) ----------
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
-def get_company(ticker):
+def get_company(ticker, version=DATA_VERSION):
     return edgar.load_company(ticker)
 
 
 @st.cache_data(ttl=15 * 60, show_spinner=False)
-def get_market(ticker):
+def get_market(ticker, version=DATA_VERSION):
     return edgar.market_data(ticker)
 
 
@@ -42,7 +43,7 @@ def get_peers(ticker, industry_key, sector_key):
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def get_peer_table(tickers: tuple):
+def get_peer_table(tickers: tuple, version=DATA_VERSION):
     def one(t):
         try:
             return edgar.peer_multiple(t)
@@ -135,7 +136,7 @@ tax_def = clip(safe_ratio([r["tax"] for r in last3], [r["pretax"] for r in last3
 da_def = clip(safe_ratio([r["da"] for r in last3], [r["revenue"] for r in last3]), 0.0, 0.3, 0.04)
 capex_def = clip(safe_ratio([r["capex"] for r in last3], [r["revenue"] for r in last3]), 0.0, 0.4, 0.05)
 
-cash_def = (co["cash"] + co["investments"]) if co else 1_000.0
+cash_def = (co["cash"] + co.get("investments", 0.0)) if co else 1_000.0
 debt_def = co["debt"] if co else 2_000.0
 shares_def = co["shares"] if co and co["shares"] else 500.0
 price_def = float(mkt.get("price") or 0.0)
