@@ -291,7 +291,9 @@ def peer_multiple(ticker: str) -> dict:
         "EV ($mm)": ev,
         "Revenue ($mm)": last["revenue"],
         "EBITDA ($mm)": ebitda,
+        "EBIT ($mm)": last["ebit"],
         "EV / Revenue": ev / last["revenue"] if last["revenue"] else None,
+        "EV / EBIT": ev / last["ebit"] if last["ebit"] and last["ebit"] > 0 else None,
         "EV / EBITDA": ev / ebitda if ebitda and ebitda > 0 else None,
         "Fiscal year": last["fiscal_year_end"],
     }

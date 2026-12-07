@@ -13,12 +13,60 @@ import streamlit as st
 import dcf
 import edgar
 
-st.set_page_config(page_title="Football Field Valuation", page_icon="🏈", layout="wide")
+st.set_page_config(page_title="Football Field | Valuation", page_icon="📈", layout="wide")
+
+NAVY, BLUE, GREY = "#0B3D91", "#4A7BD0", "#B8C2D1"
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+html, body, [class*="css"], .stMarkdown, .stTextInput, .stNumberInput, button, input {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+.block-container { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1280px; }
+header[data-testid="stHeader"] { background: transparent; }
+#MainMenu, footer { visibility: hidden; }
+
+/* top bar */
+.ff-bar { display:flex; justify-content:space-between; align-items:center;
+          border-bottom:1px solid #E3E8EF; padding:0 0 .7rem 0; margin-bottom:1.2rem; }
+.ff-brand { font-weight:700; font-size:1.05rem; color:#0B3D91; letter-spacing:.02em; }
+.ff-brand span { color:#14213D; font-weight:500; }
+.ff-tag { font-size:.78rem; color:#6B7A90; }
+
+/* company header */
+.ff-co { font-size:2.1rem !important; font-weight:700; color:#14213D; margin:0; line-height:1.2; }
+.ff-meta { color:#6B7A90; font-size:.9rem; margin:.3rem 0 1.6rem 0; }
+.ff-meta b { color:#14213D; }
+
+/* section labels */
+.ff-label { text-transform:uppercase; font-size:.72rem; font-weight:600; letter-spacing:.08em;
+            color:#6B7A90; margin:.4rem 0 .5rem 0; }
+
+/* metric cards */
+div[data-testid="stMetric"] { background:#F7F9FC; border:1px solid #E3E8EF; border-radius:10px;
+                              padding:14px 18px; }
+div[data-testid="stMetricLabel"] p { font-size:.78rem; color:#6B7A90; text-transform:uppercase;
+                                     letter-spacing:.05em; font-weight:600; }
+div[data-testid="stMetricValue"] { font-weight:700; color:#14213D; }
+
+/* inputs */
+div[data-testid="stNumberInput"] input { font-weight:600; }
+[data-testid="stCaptionContainer"] { color:#7A889C; }
+
+/* sidebar */
+section[data-testid="stSidebar"] { background:#F7F9FC; border-right:1px solid #E3E8EF; }
+
+/* tabs */
+button[data-baseweb="tab"] p { font-weight:600; }
+div[data-testid="stAlert"] { border-radius:10px; }
+</style>
+""", unsafe_allow_html=True)
 
 DEFAULT_ERP = 0.05      # equity risk premium, roughly in line with Damodaran's implied ERP
 DEFAULT_RF = 0.0425     # used only if the live 10-yr Treasury yield can't be fetched
 DEFAULT_TG = 0.025      # long-run nominal growth, about inflation + real GDP
-DATA_VERSION = 3        # bump when edgar.py output changes, so old cached data isn't reused
+DATA_VERSION = 4        # bump when edgar.py output changes, so old cached data isn't reused
 
 
 # ---------- data (cached) ----------
@@ -90,7 +138,7 @@ def pct_box(label, default, key, step=0.25, help=None, container=st):
 
 
 # ---------- sidebar ----------
-st.sidebar.title("🏈 Football Field")
+st.sidebar.markdown("<div class='ff-label'>Company</div>", unsafe_allow_html=True)
 ticker = st.sidebar.text_input("Ticker", value="AAPL").upper().strip()
 manual = st.sidebar.toggle("Enter company data by hand", value=False,
                            help="For private companies, or if the SEC pull fails.")
@@ -130,7 +178,8 @@ elif len(hist) >= 2:
 else:
     g0_def, src["g"] = 0.06, "Placeholder"
 
-m_def = clip(safe_ratio([last.get("ebit")], [last.get("revenue")]) if last else None, -0.5, 0.7, 0.15)
+m_def = clip(((last.get("ebit") or 0) + (last.get("da") or 0)) / last["revenue"]
+             if last and last.get("ebit") is not None else None, -0.5, 0.8, 0.20)
 src["m"] = f"FY{str(last.get('fiscal_year_end', ''))[:4]} actual" if last else "Placeholder"
 tax_def = clip(safe_ratio([r["tax"] for r in last3], [r["pretax"] for r in last3]), 0.0, 0.35, 0.21)
 da_def = clip(safe_ratio([r["da"] for r in last3], [r["revenue"] for r in last3]), 0.0, 0.3, 0.04)
@@ -161,8 +210,18 @@ erp = ss_pct(f"erp_{k}", DEFAULT_ERP)
 kd = ss_pct(f"kd_{k}", kd_def)
 dw = ss_pct(f"dw_{k}", dw_def)
 tax = ss_pct(f"tax_{k}", tax_def)
-ke = rf + beta * erp
+prem = ss_pct(f"prem_{k}", 0.0)
+ke_capm = rf + beta * erp + prem
+ke = ss_pct(f"keo_{k}", ke_capm) if ss(f"keo_on_{k}", False) else ke_capm
 capm_wacc = (1 - dw) * ke + dw * kd * (1 - tax)
+
+# Terminal value settings (drawn in the DCF model tab, read now)
+exit_metric = ss(f"exitm_{k}", "EBITDA") or "EBITDA"
+mult_col = {"EBITDA": "EV / EBITDA", "EBIT": "EV / EBIT", "Revenue": "EV / Revenue"}[exit_metric]
+mult_cap = 30 if exit_metric == "Revenue" else 75
+gordon_basis = ss(f"gb_{k}", "Last-year FCF × (1+g)")
+ronic = ss_pct(f"ronic_{k}", 0.20)
+tv_mid = ss(f"tvmid_{k}", False)
 
 # Peers -> exit multiple
 # Candidates come from the same industry and sector; keep the ones closest in size to the target,
@@ -191,49 +250,58 @@ peer_df = pd.DataFrame()
 if peer_tickers:
     with st.spinner(f"Pulling {len(peer_tickers)} peers from EDGAR..."):
         peer_df = get_peer_table(peer_tickers)
-if "EV / EBITDA" in peer_df:
-    valid = pd.to_numeric(peer_df["EV / EBITDA"], errors="coerce").dropna()
-    valid = valid[(valid > 0) & (valid < 75)]
+if mult_col in peer_df:
+    valid = pd.to_numeric(peer_df[mult_col], errors="coerce").dropna()
+    valid = valid[(valid > 0) & (valid < mult_cap)]
 else:
     valid = pd.Series(dtype=float)
-own_ebitda = (last.get("ebit") or 0) + (last.get("da") or 0) if last else 0
-own_mult = ((price * shares + debt - cash) / own_ebitda) if price and own_ebitda > 0 else None
+own_metric = {"EBITDA": (last.get("ebit") or 0) + (last.get("da") or 0),
+              "EBIT": last.get("ebit") or 0, "Revenue": last.get("revenue") or 0}[exit_metric] if last else 0
+own_mult = ((price * shares + debt - cash) / own_metric) if price and own_metric > 0 else None
 if len(valid) >= 2:
     em_def = float(valid.median())
     src["em"] = f"Median of {len(valid)} peers (EDGAR)"
-elif own_mult and 0 < own_mult < 75:
+elif own_mult and 0 < own_mult < mult_cap:
     em_def = own_mult
-    src["em"] = f"{ticker}'s own current EV/EBITDA"
+    src["em"] = f"{ticker}'s own current {mult_col}"
 else:
     em_def, src["em"] = 12.0, "Placeholder — add peers below"
-em_def = round(em_def * 2) / 2  # nearest 0.5x
+em_def = round(em_def * 10) / 10 if exit_metric == "Revenue" else round(em_def * 2) / 2
 
 # ---------- header ----------
-st.title(co["name"] if co else (ticker or "Company"))
+st.markdown("<div class='ff-bar'><div class='ff-brand'>FOOTBALL FIELD <span>Valuation</span></div>"
+            "<div class='ff-tag'>DCF · Comparable Companies · Precedent Transactions</div></div>",
+            unsafe_allow_html=True)
+name = co["name"] if co else (ticker or "Company")
 bits = []
 if price:
-    bits += [f"**{fmt_px(price)}** share price", f"{fmt_mm(price * shares)} market cap"]
+    bits += [f"<b>{fmt_px(price)}</b>", f"Mkt cap <b>{fmt_mm(price * shares)}</b>"]
 if mkt.get("industry"):
     bits.append(mkt["industry"])
 if co:
-    bits.append(f"SEC EDGAR · balance sheet {co['balance_sheet_date']}")
-st.caption(" · ".join(bits + ["$ in millions"]))
+    bits.append(f"Source: SEC EDGAR, balance sheet {co['balance_sheet_date']}")
+bits.append("$ in millions")
+st.markdown(f"<div class='ff-co'>{name} <span style='color:#6B7A90;font-weight:500;font-size:1.1rem'>"
+            f"{ticker if co else ''}</span></div><div class='ff-meta'>{' &nbsp;·&nbsp; '.join(bits)}</div>",
+            unsafe_allow_html=True)
 
 # ---------- the five inputs that matter ----------
-st.subheader("Key assumptions")
+st.markdown("<div class='ff-label'>Key assumptions</div>", unsafe_allow_html=True)
 c1, c2, c3, c4, c5 = st.columns(5)
 g0 = pct_box("Revenue growth (%)", g0_def, f"g0_{k}", container=c1,
              help="Year 1 growth. It fades toward the terminal growth rate over the projection.")
 c1.caption(src["g"])
-m0 = pct_box("EBIT margin (%)", m_def, f"m0_{k}", container=c2)
+m0 = pct_box("EBITDA margin (%)", m_def, f"m0_{k}", container=c2)
 c2.caption(src["m"])
 # The key includes the CAPM result, so this box follows the WACC build until you type over it
 wacc = pct_box("WACC (%)", capm_wacc, f"wacc_{k}_{capm_wacc:.5f}", step=0.1, container=c3)
-c3.caption(f"CAPM: {rf:.2%} + {beta:.2f}β × {erp:.1%} ERP")
+c3.caption("Cost of equity typed in" if ss(f"keo_on_{k}", False)
+           else f"CAPM: {rf:.2%} + {beta:.2f}β × {erp:.1%} ERP" + (f" + {prem:.1%}" if prem else ""))
 tg = pct_box("Terminal growth (%)", DEFAULT_TG, f"tg_{k}", step=0.1, container=c4)
 c4.caption("Long-run inflation + real GDP")
-exit_mult = c5.number_input("Exit multiple (EV/EBITDA)", value=em_def, step=0.5, format="%.1f",
-                            key=f"em_{k}_{em_def}")
+exit_mult = c5.number_input(f"Exit multiple ({mult_col.replace(' ', '')})", value=em_def,
+                            step=0.1 if exit_metric == "Revenue" else 0.5, format="%.1f",
+                            key=f"em_{k}_{exit_metric}_{em_def}")
 c5.caption(src["em"])
 
 # advanced drivers (drawn later, read now)
@@ -249,13 +317,16 @@ mid_year = ss(f"mid_{k}", True)
 # ---------- model ----------
 a = dcf.Assumptions(years=years, growth_start=g0, growth_end=g1, margin_start=m0, margin_end=m1,
                     tax_rate=tax, da_pct=da_pct, capex_pct=capex_pct, nwc_pct=nwc_pct, wacc=wacc,
-                    terminal_growth=tg, exit_multiple=exit_mult, mid_year=mid_year)
+                    terminal_growth=tg, exit_multiple=exit_mult, mid_year=mid_year,
+                    gordon_basis={"Last-year FCF × (1+g)": "last_fcf", "Normalized (CapEx = D&A)": "normalized",
+                                  "Value driver (g / RONIC)": "value_driver"}[gordon_basis],
+                    ronic=ronic, tv_mid_year=tv_mid, exit_metric=exit_metric)
 net_debt = debt - cash
 res = dcf.valuation(base_rev, a, net_debt, shares)
 pg, ex = res["perpetuity"], res["exit"]
 waccs = dcf.steps(wacc, wacc_w, 0.005)
 tgs = dcf.steps(tg, tg_w, 0.0025)
-ems = dcf.steps(exit_mult, em_w, 0.5)
+ems = dcf.steps(exit_mult, em_w, 0.5) if exit_metric != "Revenue" else dcf.steps(exit_mult, em_w / 4, 0.25)
 sens_pg = dcf.sensitivity(base_rev, a, net_debt, shares, waccs, tgs, "perpetuity")
 sens_em = dcf.sensitivity(base_rev, a, net_debt, shares, waccs, ems, "exit")
 
@@ -263,6 +334,8 @@ if wacc <= tg:
     st.error("WACC has to be above terminal growth for the perpetuity method to work.")
 
 # ---------- results ----------
+st.markdown("<div class='ff-label' style='margin-top:1rem'>Implied value per share</div>",
+            unsafe_allow_html=True)
 h1, h2, h3 = st.columns(3)
 h1.metric("Perpetuity growth method", fmt_px(pg["per_share"]) if pg else "n/a",
           f"{pg['per_share'] / price - 1:+.1%} vs current" if pg and price else None)
@@ -272,15 +345,15 @@ h3.metric("Current price", fmt_px(price) if price else "n/a")
 
 bars = []
 if mkt.get("low_52w") and mkt.get("high_52w"):
-    bars.append(("52-Week Range", mkt["low_52w"], mkt["high_52w"], None, "#9aa5b1"))
+    bars.append(("52-Week Range", mkt["low_52w"], mkt["high_52w"], None, GREY))
 v = sens_em.values[np.isfinite(sens_em.values)]
 if v.size:
-    bars.append((f"DCF — Exit Multiple<br><sup>{ems[0]:.1f}x–{ems[-1]:.1f}x · WACC {waccs[0]:.1%}–{waccs[-1]:.1%}</sup>",
-                 v.min(), v.max(), ex["per_share"], "#1f4e79"))
+    bars.append((f"DCF — Exit Multiple<br><sup>{ems[0]:.1f}x–{ems[-1]:.1f}x {exit_metric} · WACC {waccs[0]:.1%}–{waccs[-1]:.1%}</sup>",
+                 v.min(), v.max(), ex["per_share"], NAVY))
 v = sens_pg.values[np.isfinite(sens_pg.values)]
 if v.size:
     bars.append((f"DCF — Perpetuity Growth<br><sup>g {tgs[0]:.2%}–{tgs[-1]:.2%} · WACC {waccs[0]:.1%}–{waccs[-1]:.1%}</sup>",
-                 v.min(), v.max(), pg["per_share"] if pg else None, "#2e75b6"))
+                 v.min(), v.max(), pg["per_share"] if pg else None, BLUE))
 
 fig = go.Figure()
 for label, lo, hi, base, color in bars:
@@ -294,102 +367,99 @@ for label, lo, hi, base, color in bars:
                                  marker=dict(symbol="line-ns", size=28, line=dict(width=3, color="white")),
                                  hovertemplate=f"Base case {fmt_px(base)}<extra></extra>"))
 if price:
-    fig.add_vline(x=price, line_dash="dash", line_color="#c0392b",
+    fig.add_vline(x=price, line_dash="dash", line_color="#C8102E",
                   annotation_text=f"Current {fmt_px(price)}", annotation_position="top")
 xs = [x for b in bars for x in b[1:3]] + ([price] if price else [])
 if xs:
     span = (max(xs) - min(xs)) or max(xs) * 0.2
     fig.update_xaxes(range=[min(xs) - span * 0.22, max(xs) + span * 0.22])
-fig.update_layout(height=120 + 105 * len(bars), margin=dict(l=10, r=30, t=40, b=30),
-                  xaxis_title="Implied share price ($)", plot_bgcolor="rgba(0,0,0,0)", bargap=0.4)
-fig.update_xaxes(showgrid=True, gridcolor="rgba(128,128,128,0.2)", tickprefix="$")
+fig.update_layout(height=120 + 105 * len(bars), margin=dict(l=10, r=30, t=50, b=30),
+                  xaxis_title="Implied share price ($)", plot_bgcolor="white", paper_bgcolor="white",
+                  bargap=0.4, font=dict(family="Inter, sans-serif", color="#14213D", size=12),
+                  title=dict(text="Valuation summary — football field", x=0, font=dict(size=14)))
+fig.update_xaxes(showgrid=True, gridcolor="#EEF1F5", tickprefix="$", zeroline=False, linecolor="#D5DCE6")
+fig.update_yaxes(linecolor="#D5DCE6")
 st.plotly_chart(fig, width="stretch")
 
 # What the market is pricing in
 if price:
+    iw = dcf.implied_wacc(base_rev, a, net_debt, shares, price)
     ig = dcf.implied_terminal_growth(base_rev, a, net_debt, shares, price)
     im = dcf.implied_exit_multiple(base_rev, a, net_debt, shares, price)
-    parts = []
+    lines = []
+    if iw is not None:
+        lines.append(f"a **{iw:.2%} WACC** at your {tg:.1%} terminal growth")
     if ig is not None:
-        parts.append(f"a **{ig:.2%}** perpetuity growth rate")
+        lines.append(f"**{ig:.2%} growth forever** at your {wacc:.2%} WACC")
     if im is not None and im > 0:
-        parts.append(f"a **{im:.1f}x** exit multiple")
-    if parts:
-        st.info(f"**Reality check:** with your growth, margin and {wacc:.2%} WACC, today's {fmt_px(price)} "
-                f"price implies {' or '.join(parts)}.")
+        lines.append(f"a **{im:.1f}x** exit {mult_col}")
+    if lines:
+        st.info(f"**Reality check:** to justify today's {fmt_px(price)}, the market needs "
+                + "; or ".join(lines) + ".")
 
-# ---------- details (collapsed) ----------
+# ---------- details ----------
 st.divider()
-with st.expander(f"🔎 Peers used for the exit multiple ({len(valid)} usable)"):
-    st.text_input("Peer tickers (comma-separated — edit to change the comp set)", value=peer_list_default,
-                  key=f"peers_{k}")
-    st.caption("Picked automatically: largest companies in the same industry and sector, kept only if "
-               "they're within 10x of this company's market cap.")
-    if len(peer_df):
-        show = peer_df.copy()
-        for c in ["Market cap ($mm)", "EV ($mm)", "Revenue ($mm)", "EBITDA ($mm)"]:
-            if c in show:
-                show[c] = show[c].map(lambda x: "" if pd.isna(x) else f"{x:,.0f}")
-        for c in ["EV / Revenue", "EV / EBITDA"]:
-            if c in show:
-                show[c] = show[c].map(lambda x: "" if pd.isna(x) else f"{x:.1f}x")
-        st.dataframe(show, width="stretch", hide_index=True)
-        if len(valid):
-            st.caption(f"EV/EBITDA: median {valid.median():.1f}x · 25th pct {valid.quantile(.25):.1f}x · "
-                       f"75th pct {valid.quantile(.75):.1f}x. EV = market cap + debt − cash & investments, "
-                       "from each company's latest 10-K / 10-Q. Negative or 75x+ multiples are excluded."
-                       + (f" {ticker} itself trades at {own_mult:.1f}x." if own_mult else ""))
-    else:
-        st.caption("No peers found automatically. Type some tickers above.")
-
-with st.expander("📐 WACC build"):
-    w1, w2, w3, w4, w5 = st.columns(5)
-    pct_box("Risk-free rate (%)", rf_live or DEFAULT_RF, f"rf_{k}", container=w1,
-            help="Live 10-yr Treasury yield" if rf_live else "Live yield unavailable; using a default")
-    w2.number_input("Beta", value=beta_def, step=0.05, format="%.2f", key=f"beta_{k}",
-                    help="5-yr monthly beta from Yahoo Finance")
-    pct_box("Equity risk premium (%)", DEFAULT_ERP, f"erp_{k}", container=w3)
-    pct_box("Pre-tax cost of debt (%)", kd_def, f"kd_{k}", container=w4, help="Interest expense ÷ total debt")
-    pct_box("Debt / capital (%)", dw_def, f"dw_{k}", container=w5,
-            help="Market-value weights: debt ÷ (debt + market cap)")
-    st.markdown(f"Cost of equity **{ke:.2%}** · after-tax cost of debt **{kd * (1 - tax):.2%}** · "
-                f"**WACC {capm_wacc:.2%}**")
-
-with st.expander("⚙️ More assumptions (pre-filled from filings)"):
-    a1, a2, a3, a4 = st.columns(4)
-    a1.number_input("Projection years", 3, 10, 5, key=f"yrs_{k}")
-    pct_box("Final-year revenue growth (%)", (g0 + tg) / 2, g1_key, container=a1,
-            help="Growth fades in a straight line from Year 1 to this.")
-    pct_box("Final-year EBIT margin (%)", m0, m1_key, container=a2)
-    pct_box("Tax rate (%)", tax_def, f"tax_{k}", container=a2, help="3-yr effective tax rate")
-    pct_box("D&A (% of revenue)", da_def, f"da_{k}", container=a3, help="3-yr average")
-    pct_box("CapEx (% of revenue)", capex_def, f"cx_{k}", container=a3, help="3-yr average")
-    pct_box("Change in NWC (% of Δ revenue)", 0.10, f"nwc_{k}", container=a4)
-    a4.checkbox("Mid-year convention", value=True, key=f"mid_{k}")
-
-with st.expander("🏦 Company data (from SEC filings)"):
-    b1, b2, b3, b4, b5 = st.columns(5)
-    b1.number_input("Base-year revenue", value=float(rev_def), step=100.0, format="%.0f", key=f"rev_{k}")
-    b2.number_input("Cash & investments", value=float(cash_def), step=100.0, format="%.0f", key=f"cash_{k}",
-                    help="Cash + marketable securities (current and long-term)")
-    b3.number_input("Total debt", value=float(debt_def), step=100.0, format="%.0f", key=f"debt_{k}")
-    b4.number_input("Shares outstanding (mm)", value=float(shares_def), step=1.0, format="%.1f", key=f"sh_{k}")
-    b5.number_input("Share price", value=price_def, step=1.0, format="%.2f", key=f"px_{k}")
-
-# ---------- model output ----------
-tab_model, tab_sens, tab_hist = st.tabs(["📊 DCF model", "🔢 Sensitivity", "📁 Historicals"])
+tab_model, tab_sens, tab_peers, tab_ops, tab_hist = st.tabs(
+    ["📊 DCF model", "🔢 Sensitivity", "🔎 Peers", "⚙️ Operating & company data", "📁 Historicals"])
 
 with tab_model:
+    wcard, tcard = st.columns(2, gap="medium")
+
+    # WACC card
+    with wcard.container(border=True):
+        st.markdown("**WACC**")
+        st.latex(r"\small \text{WACC}=\tfrac{E}{V}\,K_e+\tfrac{D}{V}\,K_d\,(1-t)")
+        st.latex(r"\small K_e=R_f+\beta\times\text{ERP}+\text{premium}")
+        r1 = st.columns(3)
+        pct_box("Risk-free (%)", rf_live or DEFAULT_RF, f"rf_{k}", container=r1[0],
+                help="Live 10-yr Treasury yield" if rf_live else "Live yield unavailable; default used")
+        r1[1].number_input("Beta", value=beta_def, step=0.05, format="%.2f", key=f"beta_{k}",
+                           help="5-yr monthly beta, Yahoo Finance")
+        pct_box("ERP (%)", DEFAULT_ERP, f"erp_{k}", container=r1[2], help="Equity risk premium")
+        r2 = st.columns(3)
+        pct_box("Premium (%)", 0.0, f"prem_{k}", container=r2[0], help="Size or company-specific premium")
+        pct_box("Pre-tax Kd (%)", kd_def, f"kd_{k}", container=r2[1], help="Interest expense ÷ total debt")
+        pct_box("D / V (%)", dw_def, f"dw_{k}", container=r2[2], help="Debt ÷ (debt + market cap)")
+        o1, o2 = st.columns([1, 1])
+        o1.toggle("Type cost of equity directly", key=f"keo_on_{k}")
+        if ss(f"keo_on_{k}", False):
+            pct_box("Cost of equity (%)", ke_capm, f"keo_{k}", container=o2)
+        st.caption(f"Ke **{ke:.2%}** · after-tax Kd **{kd * (1 - tax):.2%}** · E/V {1 - dw:.0%} · "
+                   f"**WACC {capm_wacc:.2%}**" + ("" if abs(capm_wacc - wacc) < 1e-6 else
+                                                 f" (you've typed {wacc:.2%} on the main screen)"))
+
+    # Terminal value card
+    with tcard.container(border=True):
+        st.markdown("**Terminal value**")
+        st.latex(r"\small \text{Gordon: } TV=\frac{FCF_{N+1}}{\text{WACC}-g}")
+        st.latex(r"\small \text{Exit: } TV=\text{Metric}_N\times\text{Multiple}")
+        st.selectbox("Gordon FCF basis", ["Last-year FCF × (1+g)", "Normalized (CapEx = D&A)",
+                                          "Value driver (g / RONIC)"], key=f"gb_{k}",
+                     help="Last-year: grows final-year FCF. Normalized: steady state, CapEx equals D&A. "
+                          "Value driver: FCF = NOPAT × (1 − g / RONIC).")
+        t1, t2 = st.columns(2)
+        if gordon_basis.startswith("Value driver"):
+            pct_box("RONIC (%)", 0.20, f"ronic_{k}", container=t1, help="Return on new invested capital")
+        t2.toggle("Mid-year TV discount", key=f"tvmid_{k}",
+                  help="Discount the perpetuity TV at N − 0.5 instead of N")
+        st.segmented_control("Exit metric", ["EBITDA", "EBIT", "Revenue"], default="EBITDA",
+                             key=f"exitm_{k}")
+        if pg:
+            st.caption(f"Gordon TV **{fmt_mm(pg['terminal_value'])}** on FCF(N+1) {fmt_mm(pg['terminal_fcf'])} · "
+                       f"Exit TV **{fmt_mm(ex['terminal_value'])}** · terminal growth and multiple are on the "
+                       "main screen")
+
     proj = res["projection"]
     shown = proj.copy().astype(object)
     for r in proj.index:
-        fmt = {"Revenue growth": "{:.1%}", "EBIT margin": "{:.1%}", "Discount period": "{:.1f}",
+        fmt = {"Revenue growth": "{:.1%}", "EBITDA margin": "{:.1%}", "Discount period": "{:.1f}",
                "Discount factor": "{:.3f}"}.get(r, "{:,.0f}")
         shown.loc[r] = [fmt.format(x) for x in proj.loc[r]]
     st.dataframe(shown, width="stretch", height=36 * (len(shown) + 1) + 4)
+
     b1, b2 = st.columns(2)
     for col, name, r, lbl, val in [
-        (b1, "Perpetuity growth method", pg, "Implied exit multiple",
+        (b1, "Perpetuity growth method", pg, "Implied EV/EBITDA",
          lambda r: f"{r['implied_exit_multiple']:.1f}x"),
         (b2, "Exit multiple method", ex, "Implied perpetuity growth",
          lambda r: f"{r['implied_perpetuity_growth']:.2%}"),
@@ -418,8 +488,51 @@ with tab_sens:
     s1, s2 = st.columns(2)
     s1.markdown("**Perpetuity growth** — rows WACC, columns terminal growth")
     s1.dataframe(sens_table(sens_pg, lambda c: f"{c:.2%}"), width="stretch")
-    s2.markdown("**Exit multiple** — rows WACC, columns EV/EBITDA")
+    s2.markdown(f"**Exit multiple** — rows WACC, columns {mult_col}")
     s2.dataframe(sens_table(sens_em, lambda c: f"{c:.1f}x"), width="stretch")
+
+with tab_peers:
+    st.text_input("Peer tickers (comma-separated — edit to change the comp set)", value=peer_list_default,
+                  key=f"peers_{k}")
+    st.caption("Picked automatically: largest companies in the same industry and sector, kept only if "
+               "they're within 10x of this company's market cap.")
+    if len(peer_df):
+        show = peer_df.copy()
+        for c in ["Market cap ($mm)", "EV ($mm)", "Revenue ($mm)", "EBITDA ($mm)", "EBIT ($mm)"]:
+            if c in show:
+                show[c] = show[c].map(lambda x: "" if pd.isna(x) else f"{x:,.0f}")
+        for c in ["EV / Revenue", "EV / EBITDA", "EV / EBIT"]:
+            if c in show:
+                show[c] = show[c].map(lambda x: "" if pd.isna(x) else f"{x:.1f}x")
+        st.dataframe(show, width="stretch", hide_index=True)
+        if len(valid):
+            st.caption(f"{mult_col}: median {valid.median():.1f}x · 25th pct {valid.quantile(.25):.1f}x · "
+                       f"75th pct {valid.quantile(.75):.1f}x. EV = market cap + debt − cash & investments, "
+                       "from each company's latest 10-K / 10-Q."
+                       + (f" {ticker} itself trades at {own_mult:.1f}x." if own_mult else ""))
+    else:
+        st.caption("No peers found automatically. Type some tickers above.")
+
+with tab_ops:
+    st.markdown("**Operating assumptions** — pre-filled from filings")
+    a1, a2, a3, a4 = st.columns(4)
+    a1.number_input("Projection years", 3, 10, 5, key=f"yrs_{k}")
+    pct_box("Final-year revenue growth (%)", (g0 + tg) / 2, g1_key, container=a1,
+            help="Growth fades in a straight line from Year 1 to this.")
+    pct_box("Final-year EBITDA margin (%)", m0, m1_key, container=a2)
+    pct_box("Tax rate (%)", tax_def, f"tax_{k}", container=a2, help="3-yr effective tax rate")
+    pct_box("D&A (% of revenue)", da_def, f"da_{k}", container=a3, help="3-yr average")
+    pct_box("CapEx (% of revenue)", capex_def, f"cx_{k}", container=a3, help="3-yr average")
+    pct_box("Change in NWC (% of Δ revenue)", 0.10, f"nwc_{k}", container=a4)
+    a4.checkbox("Mid-year convention", value=True, key=f"mid_{k}")
+    st.markdown("**Company data** — from SEC filings ($mm)")
+    b1, b2, b3, b4, b5 = st.columns(5)
+    b1.number_input("Base-year revenue", value=float(rev_def), step=100.0, format="%.0f", key=f"rev_{k}")
+    b2.number_input("Cash & investments", value=float(cash_def), step=100.0, format="%.0f", key=f"cash_{k}",
+                    help="Cash + marketable securities (current and long-term)")
+    b3.number_input("Total debt", value=float(debt_def), step=100.0, format="%.0f", key=f"debt_{k}")
+    b4.number_input("Shares outstanding (mm)", value=float(shares_def), step=1.0, format="%.1f", key=f"sh_{k}")
+    b5.number_input("Share price", value=price_def, step=1.0, format="%.2f", key=f"px_{k}")
 
 with tab_hist:
     if hist:
