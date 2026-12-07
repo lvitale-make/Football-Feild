@@ -203,16 +203,25 @@ def market_data(ticker: str) -> dict:
     out = {}
     try:
         import yfinance as yf
+        import time
         t = yf.Ticker(ticker)
-        info = t.info or {}
+        info = {}
+        for attempt in range(3):  # Yahoo throttles shared cloud servers; retry before giving up
+            try:
+                info = t.info or {}
+            except Exception:
+                info = {}
+            if info.get("industryKey") or info.get("currentPrice"):
+                break
+            time.sleep(1.5 * (attempt + 1))
+        h = t.history(period="1y")  # separate endpoint: price and 52-week range if info failed
         price = info.get("currentPrice") or info.get("regularMarketPrice")
-        if price is None:
-            h = t.history(period="5d")
-            price = float(h["Close"].iloc[-1]) if len(h) else None
+        if price is None and len(h):
+            price = float(h["Close"].iloc[-1])
         out.update({
             "price": price,
-            "low_52w": info.get("fiftyTwoWeekLow"),
-            "high_52w": info.get("fiftyTwoWeekHigh"),
+            "low_52w": info.get("fiftyTwoWeekLow") or (float(h["Low"].min()) if len(h) else None),
+            "high_52w": info.get("fiftyTwoWeekHigh") or (float(h["High"].max()) if len(h) else None),
             "beta": info.get("beta"),
             "industry_key": info.get("industryKey"),
             "industry": info.get("industry"),

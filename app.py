@@ -18,7 +18,7 @@ st.set_page_config(page_title="Football Field | Valuation", page_icon="📈", la
 
 DEFAULT_RF = 0.0425     # used only if FRED and Yahoo are both unreachable
 DEFAULT_TG = 0.025      # long-run nominal growth, about inflation + real GDP
-DATA_VERSION = 5        # bump when edgar.py output changes, so old cached data isn't reused
+DATA_VERSION = 6        # bump when edgar.py output changes, so old cached data isn't reused
 NAVY, BLUE, GREY, INK, MUTED = "#0B3D91", "#5B8BD9", "#C3CCD9", "#14213D", "#6B7A90"
 PCTL = {"25th": 0.25, "Median": 0.50, "75th": 0.75}
 
@@ -65,9 +65,25 @@ def get_company(ticker, version=DATA_VERSION):
     return edgar.load_company(ticker)
 
 
+class _Incomplete(Exception):
+    """Raised inside a cached function so a partial / failed lookup isn't cached."""
+    def __init__(self, value):
+        self.value = value
+
+
 @st.cache_data(ttl=15 * 60, show_spinner=False)
-def get_market(ticker, version=DATA_VERSION):
-    return edgar.market_data(ticker)
+def _get_market(ticker, version=DATA_VERSION):
+    out = edgar.market_data(ticker)
+    if not out.get("industry_key"):
+        raise _Incomplete(out)  # don't cache; try again on the next run
+    return out
+
+
+def get_market(ticker):
+    try:
+        return _get_market(ticker)
+    except _Incomplete as e:
+        return e.value
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
@@ -86,8 +102,20 @@ def get_beta(ticker, version=DATA_VERSION):
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner=False)
+def _get_peers(ticker, industry_key, sector_key):
+    out = edgar.find_peers(ticker, industry_key, sector_key)
+    if not out:
+        raise _Incomplete(out)
+    return out
+
+
 def get_peers(ticker, industry_key, sector_key):
-    return edgar.find_peers(ticker, industry_key, sector_key)
+    if not industry_key and not sector_key:
+        return []
+    try:
+        return _get_peers(ticker, industry_key, sector_key)
+    except _Incomplete:
+        return []
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
