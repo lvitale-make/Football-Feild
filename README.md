@@ -4,16 +4,14 @@ DCF, Comps & Precedents Valuation tool
 
 Type in a ticker and the tool pulls the company's financials straight from SEC EDGAR (10-K / 10-Q). Set your value drivers, and it builds the DCF and plots the valuation range on a football field chart.
 
-## What's built (v1 — DCF)
+## What's built (DCF)
 
-- **Auto data pull:** revenue, EBIT, D&A, CapEx, taxes, interest, cash and marketable securities, debt and shares from SEC EDGAR (free, no API key); price, 52-week range and beta from Yahoo Finance
-- **Five key inputs:** revenue growth, EBIT margin, WACC, terminal growth and exit multiple. Everything else is pre-filled from filings and sits in tabs below
-- **Editable formulas (WACC and Terminal value sub-tabs under DCF model):** WACC build (risk-free, beta, ERP, premium, cost of debt, weights, or type cost of equity directly) and terminal value (Gordon FCF basis: last-year, normalized or value-driver; mid-year TV discount; exit metric EBITDA / EBIT / Revenue)
-- **Defaults grounded in real data:** analyst consensus revenue growth (falls back to historical CAGR), last fiscal year's EBIT margin, live 10-yr Treasury yield and beta for CAPM, and an exit multiple equal to the median EV/EBITDA of industry peers, calculated from their EDGAR financials
-- **Reality check:** shows the WACC, perpetuity growth rate and exit multiple that today's share price implies
-- **Model:** 3–10 year unlevered FCF build, mid-year convention, perpetuity growth and exit multiple terminal values, EV → equity bridge
-- **Range:** WACC × growth and WACC × exit multiple sensitivity tables
-- **Football field:** low–high implied share price for each DCF method, with the base case, current price and 52-week range
+- **Auto data pull:** revenue, EBIT, D&A, CapEx, taxes, interest, cash and marketable securities, debt and shares from SEC EDGAR; price and 52-week range from Yahoo Finance
+- **Six key inputs:** revenue growth, EBIT margin, WACC, terminal growth, exit multiple and projection years (3–15). Everything else is pre-filled and sits in tabs below. A reset button puts every input back to its default
+- **Sourced WACC:** 10-yr Treasury from FRED, implied equity risk premium from Damodaran (NYU Stern), beta from a 5-yr monthly regression against the S&P 500 (Blume-adjusted), cost of debt, tax rate and debt from EDGAR. Every input is editable, with a full cost of equity and WACC build
+- **Terminal value:** Gordon growth on final-year FCF, and an exit EV/EBITDA multiple from peers at the 25th, median or 75th percentile. Peers are pulled from the same industry and sector, within 10x of the company's size, with multiples calculated from their EDGAR filings
+- **Football field:** exit-multiple bar spans the peer 25th–75th percentile with the median marked; perpetuity bar spans the WACC and growth sensitivity with the base case marked; plus the 52-week range and current price
+- **Reality check:** the WACC, perpetuity growth and exit multiple that today's share price implies
 
 Coming next: comparable companies, then precedent transactions.
 

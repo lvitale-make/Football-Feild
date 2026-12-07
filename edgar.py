@@ -232,14 +232,64 @@ def market_data(ticker: str) -> dict:
     return out
 
 
+DAMODARAN_FALLBACK = (0.0462, "Dec 1, 2026")  # last known value, used only if the live page can't be read
+
+
 def risk_free_rate():
-    """Current 10-year Treasury yield as a decimal (Yahoo ^TNX), or None."""
+    """10-yr US Treasury yield. Source: FRED (St. Louis Fed, series DGS10), falling back to Yahoo ^TNX.
+    Returns (rate, source, as_of) or (None, None, None)."""
+    try:
+        r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10", timeout=15)
+        r.raise_for_status()
+        rows = [ln.split(",") for ln in r.text.strip().splitlines()[1:]]
+        rows = [(d, v) for d, v in rows if v not in ("", ".")]
+        d, v = rows[-1]
+        return float(v) / 100, "FRED (10-yr Treasury, DGS10)", d
+    except Exception:
+        pass
     try:
         import yfinance as yf
         h = yf.Ticker("^TNX").history(period="5d")
-        return float(h["Close"].iloc[-1]) / 100 if len(h) else None
+        if len(h):
+            return float(h["Close"].iloc[-1]) / 100, "Yahoo Finance (^TNX)", str(h.index[-1].date())
     except Exception:
-        return None
+        pass
+    return None, None, None
+
+
+def damodaran_erp():
+    """Implied equity risk premium published monthly by Prof. Aswath Damodaran (NYU Stern).
+    Returns (erp, as_of, live) where live is False if the fallback value was used."""
+    import re
+    try:
+        r = requests.get("https://pages.stern.nyu.edu/~adamodar/New_Home_Page/home.htm", timeout=15,
+                         headers={"User-Agent": _user_agent()})
+        r.raise_for_status()
+        text = re.sub(r"<[^>]+>", " ", r.text)
+        text = re.sub(r"\s+", " ", text)
+        m = re.search(r"Implied ERP on ([A-Za-z]+ \d{1,2}, \d{4}) = ([\d.]+)%", text)
+        if m:
+            return float(m.group(2)) / 100, m.group(1), True
+    except Exception:
+        pass
+    return DAMODARAN_FALLBACK[0], DAMODARAN_FALLBACK[1], False
+
+
+def regression_beta(ticker: str):
+    """5-yr monthly regression of the stock's returns on the S&P 500. Returns
+    {'raw', 'adjusted' (Blume: 0.67 raw + 0.33), 'months'} or {}."""
+    try:
+        import yfinance as yf
+        px = yf.download([ticker, "^GSPC"], period="5y", interval="1mo", auto_adjust=True,
+                         progress=False)["Close"].dropna()
+        rets = px.pct_change().dropna()
+        if len(rets) < 24:
+            return {}
+        cov = rets[ticker].cov(rets["^GSPC"])
+        raw = cov / rets["^GSPC"].var()
+        return {"raw": float(raw), "adjusted": float(0.67 * raw + 0.33), "months": int(len(rets))}
+    except Exception:
+        return {}
 
 
 def find_peers(ticker: str, industry_key, sector_key, n=16) -> list:
