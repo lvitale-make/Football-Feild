@@ -34,6 +34,11 @@ PRETAX = [
 ]
 INTEREST = ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"]
 CASH = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
+# Investments that count as cash for the EV bridge (Apple, Alphabet etc. hold most of their cash here)
+INVESTMENTS_CURRENT = ["MarketableSecuritiesCurrent", "ShortTermInvestments",
+                       "AvailableForSaleSecuritiesDebtSecuritiesCurrent"]
+INVESTMENTS_NONCURRENT = ["MarketableSecuritiesNoncurrent", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent",
+                          "LongTermInvestments"]
 DEBT_TOTAL = ["LongTermDebt"]
 DEBT_NONCURRENT = ["LongTermDebtNoncurrent"]
 DEBT_CURRENT = ["LongTermDebtCurrent", "DebtCurrent"]
@@ -110,6 +115,17 @@ def latest_instant(facts, tags, unit="USD", taxonomy="us-gaap"):
     return None, None
 
 
+def _same_date(facts, tags, as_of):
+    """Balance-sheet value for the same date as the cash figure, so the bridge isn't mixing periods."""
+    if not as_of:
+        return None
+    for tag in tags:
+        pts = [e for e in _entries(facts, tag) if "start" not in e and e["end"] == as_of]
+        if pts:
+            return max(pts, key=lambda x: x["filed"])["val"]
+    return None
+
+
 def total_debt(facts):
     """Best-effort total debt from the latest balance sheet."""
     total, as_of = latest_instant(facts, DEBT_TOTAL)
@@ -156,6 +172,8 @@ def load_company(ticker: str) -> dict:
         })
 
     cash, cash_date = latest_instant(facts, CASH)
+    inv_c = _same_date(facts, INVESTMENTS_CURRENT, cash_date)
+    inv_nc = _same_date(facts, INVESTMENTS_NONCURRENT, cash_date)
     debt, _ = total_debt(facts)
     shares, _ = latest_instant(facts, ["EntityCommonStockSharesOutstanding"], unit="shares", taxonomy="dei")
     if shares is None:
@@ -168,6 +186,7 @@ def load_company(ticker: str) -> dict:
         "cik": cik,
         "history": hist,
         "cash": _mm(cash) or 0.0,
+        "investments": (_mm(inv_c) or 0.0) + (_mm(inv_nc) or 0.0),
         "debt": _mm(debt) or 0.0,
         "balance_sheet_date": cash_date,
         "shares": _mm(shares),
@@ -179,7 +198,9 @@ def _mm(x):
 
 
 def market_data(ticker: str) -> dict:
-    """Price, 52-week range and beta from Yahoo Finance. Returns {} if it fails."""
+    """Price, 52-week range, beta, industry and analyst revenue growth from Yahoo Finance.
+    Every field is optional: returns whatever it could get."""
+    out = {}
     try:
         import yfinance as yf
         t = yf.Ticker(ticker)
@@ -188,11 +209,87 @@ def market_data(ticker: str) -> dict:
         if price is None:
             h = t.history(period="5d")
             price = float(h["Close"].iloc[-1]) if len(h) else None
-        return {
+        out.update({
             "price": price,
             "low_52w": info.get("fiftyTwoWeekLow"),
             "high_52w": info.get("fiftyTwoWeekHigh"),
             "beta": info.get("beta"),
-        }
+            "industry_key": info.get("industryKey"),
+            "industry": info.get("industry"),
+            "sector_key": info.get("sectorKey"),
+            "sector": info.get("sector"),
+        })
+        try:
+            est = t.revenue_estimate  # rows: 0q, +1q, 0y, +1y; 'growth' column is decimal
+            if est is not None and "growth" in est.columns:
+                for row, key in (("0y", "growth_y1"), ("+1y", "growth_y2")):
+                    if row in est.index and est.loc[row, "growth"] == est.loc[row, "growth"]:
+                        out[key] = float(est.loc[row, "growth"])
+        except Exception:
+            pass
     except Exception:
-        return {}
+        pass
+    return out
+
+
+def risk_free_rate():
+    """Current 10-year Treasury yield as a decimal (Yahoo ^TNX), or None."""
+    try:
+        import yfinance as yf
+        h = yf.Ticker("^TNX").history(period="5d")
+        return float(h["Close"].iloc[-1]) / 100 if len(h) else None
+    except Exception:
+        return None
+
+
+def find_peers(ticker: str, industry_key, sector_key, n=8) -> list:
+    """Largest US-listed companies in the same Yahoo industry, topped up from the sector if the
+    industry is thin. Only tickers the SEC knows (so EDGAR has their financials)."""
+    import yfinance as yf
+    sec = ticker_map()
+    picks = []
+
+    def add_from(df):
+        if df is None or len(df) == 0:
+            return
+        for sym in df.index:
+            s = str(sym).upper()
+            if s != ticker.upper() and s in sec and s not in picks and "." not in s:
+                picks.append(s)
+            if len(picks) >= n:
+                break
+
+    try:
+        if industry_key:
+            add_from(yf.Industry(industry_key).top_companies)
+        if len(picks) < 5 and sector_key:
+            add_from(yf.Sector(sector_key).top_companies)
+    except Exception:
+        pass
+    return picks[:n]
+
+
+def peer_multiple(ticker: str) -> dict:
+    """EV / EBITDA and EV / Revenue for one company: financials from EDGAR, price from Yahoo."""
+    co = load_company(ticker)
+    h = [r for r in co["history"] if r["revenue"]]
+    if not h:
+        raise ValueError("no revenue in EDGAR")
+    last = h[-1]
+    ebitda = (last["ebit"] or 0) + (last["da"] or 0) if last["ebit"] is not None else None
+    px = market_data(ticker).get("price")
+    if not px or not co["shares"]:
+        raise ValueError("no price or share count")
+    mcap = px * co["shares"]
+    ev = mcap + co["debt"] - co["cash"] - co["investments"]
+    return {
+        "Ticker": ticker,
+        "Company": co["name"],
+        "Market cap ($mm)": mcap,
+        "EV ($mm)": ev,
+        "Revenue ($mm)": last["revenue"],
+        "EBITDA ($mm)": ebitda,
+        "EV / Revenue": ev / last["revenue"] if last["revenue"] else None,
+        "EV / EBITDA": ev / ebitda if ebitda and ebitda > 0 else None,
+        "Fiscal year": last["fiscal_year_end"],
+    }

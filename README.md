@@ -6,8 +6,10 @@ Type in a ticker and the tool pulls the company's financials straight from SEC E
 
 ## What's built (v1 — DCF)
 
-- **Auto data pull:** revenue, EBIT, D&A, CapEx, taxes, interest, cash, debt and shares from SEC EDGAR (free, no API key); price, 52-week range and beta from Yahoo Finance
-- **Value drivers you set:** revenue growth (Year 1 → final year fade), EBIT margin, tax rate, D&A, CapEx, NWC, WACC (built with CAPM or typed in, including the interest rate / cost of debt), perpetuity growth rate and exit multiple. Defaults come from the company's own history
+- **Auto data pull:** revenue, EBIT, D&A, CapEx, taxes, interest, cash and marketable securities, debt and shares from SEC EDGAR (free, no API key); price, 52-week range and beta from Yahoo Finance
+- **Five key inputs:** revenue growth, EBIT margin, WACC, terminal growth and exit multiple. Everything else (tax, D&A, CapEx, NWC, the WACC build, company data) is pre-filled from filings and tucked into expanders
+- **Defaults grounded in real data:** analyst consensus revenue growth (falls back to historical CAGR), last fiscal year's EBIT margin, live 10-yr Treasury yield and beta for CAPM, and an exit multiple equal to the median EV/EBITDA of industry peers, calculated from their EDGAR financials
+- **Reality check:** shows the perpetuity growth rate and exit multiple that today's share price implies
 - **Model:** 3–10 year unlevered FCF build, mid-year convention, perpetuity growth and exit multiple terminal values, EV → equity bridge
 - **Range:** WACC × growth and WACC × exit multiple sensitivity tables
 - **Football field:** low–high implied share price for each DCF method, with the base case, current price and 52-week range

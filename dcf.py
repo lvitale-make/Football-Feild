@@ -143,3 +143,31 @@ def steps(center: float, width: float, step: float) -> list:
     """e.g. steps(0.09, 0.01, 0.005) -> [0.08, 0.085, 0.09, 0.095, 0.10]"""
     n = int(round(width / step)) if step else 0
     return [round(center + i * step, 6) for i in range(-n, n + 1)]
+
+
+def implied_terminal_growth(base_revenue, a, net_debt, shares, price):
+    """Perpetuity growth rate that makes the perpetuity-method value equal today's price."""
+    lo, hi = -0.05, a.wacc - 0.0005
+
+    def f(g):
+        res = valuation(base_revenue, replace(a, terminal_growth=g), net_debt, shares)["perpetuity"]
+        return res["per_share"] - price
+
+    if not price or f(lo) > 0 or f(hi) < 0:
+        return None  # price is outside what any sensible growth rate can produce
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) < 0 else (lo, mid)
+    return (lo + hi) / 2
+
+
+def implied_exit_multiple(base_revenue, a, net_debt, shares, price):
+    """EV / EBITDA exit multiple that makes the exit-method value equal today's price."""
+    if not price:
+        return None
+    proj = project(base_revenue, a)
+    last_ebitda = proj.loc["EBITDA"].iloc[-1]
+    if last_ebitda <= 0:
+        return None
+    needed_pv_tv = price * shares + net_debt - proj.loc["PV of FCF"].sum()
+    return needed_pv_tv * (1 + a.wacc) ** a.years / last_ebitda
