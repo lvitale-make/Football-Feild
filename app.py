@@ -178,8 +178,8 @@ elif len(hist) >= 2:
 else:
     g0_def, src["g"] = 0.06, "Placeholder"
 
-m_def = clip(((last.get("ebit") or 0) + (last.get("da") or 0)) / last["revenue"]
-             if last and last.get("ebit") is not None else None, -0.5, 0.8, 0.20)
+m_def = clip(last["ebit"] / last["revenue"] if last and last.get("ebit") is not None else None,
+             -0.5, 0.7, 0.15)
 src["m"] = f"FY{str(last.get('fiscal_year_end', ''))[:4]} actual" if last else "Placeholder"
 tax_def = clip(safe_ratio([r["tax"] for r in last3], [r["pretax"] for r in last3]), 0.0, 0.35, 0.21)
 da_def = clip(safe_ratio([r["da"] for r in last3], [r["revenue"] for r in last3]), 0.0, 0.3, 0.04)
@@ -291,7 +291,7 @@ c1, c2, c3, c4, c5 = st.columns(5)
 g0 = pct_box("Revenue growth (%)", g0_def, f"g0_{k}", container=c1,
              help="Year 1 growth. It fades toward the terminal growth rate over the projection.")
 c1.caption(src["g"])
-m0 = pct_box("EBITDA margin (%)", m_def, f"m0_{k}", container=c2)
+m0 = pct_box("EBIT margin (%)", m_def, f"m0_{k}", container=c2)
 c2.caption(src["m"])
 # The key includes the CAPM result, so this box follows the WACC build until you type over it
 wacc = pct_box("WACC (%)", capm_wacc, f"wacc_{k}_{capm_wacc:.5f}", step=0.1, container=c3)
@@ -403,11 +403,10 @@ tab_model, tab_sens, tab_peers, tab_ops, tab_hist = st.tabs(
     ["📊 DCF model", "🔢 Sensitivity", "🔎 Peers", "⚙️ Operating & company data", "📁 Historicals"])
 
 with tab_model:
-    wcard, tcard = st.columns(2, gap="medium")
+    sub_model, sub_wacc, sub_tv = st.tabs(["Projection", "WACC", "Terminal value"])
 
-    # WACC card
-    with wcard.container(border=True):
-        st.markdown("**WACC**")
+    # WACC
+    with sub_wacc, st.container(border=True):
         st.latex(r"\small \text{WACC}=\tfrac{E}{V}\,K_e+\tfrac{D}{V}\,K_d\,(1-t)")
         st.latex(r"\small K_e=R_f+\beta\times\text{ERP}+\text{premium}")
         r1 = st.columns(3)
@@ -428,9 +427,8 @@ with tab_model:
                    f"**WACC {capm_wacc:.2%}**" + ("" if abs(capm_wacc - wacc) < 1e-6 else
                                                  f" (you've typed {wacc:.2%} on the main screen)"))
 
-    # Terminal value card
-    with tcard.container(border=True):
-        st.markdown("**Terminal value**")
+    # Terminal value
+    with sub_tv, st.container(border=True):
         st.latex(r"\small \text{Gordon: } TV=\frac{FCF_{N+1}}{\text{WACC}-g}")
         st.latex(r"\small \text{Exit: } TV=\text{Metric}_N\times\text{Multiple}")
         st.selectbox("Gordon FCF basis", ["Last-year FCF × (1+g)", "Normalized (CapEx = D&A)",
@@ -449,32 +447,33 @@ with tab_model:
                        f"Exit TV **{fmt_mm(ex['terminal_value'])}** · terminal growth and multiple are on the "
                        "main screen")
 
-    proj = res["projection"]
-    shown = proj.copy().astype(object)
-    for r in proj.index:
-        fmt = {"Revenue growth": "{:.1%}", "EBITDA margin": "{:.1%}", "Discount period": "{:.1f}",
-               "Discount factor": "{:.3f}"}.get(r, "{:,.0f}")
-        shown.loc[r] = [fmt.format(x) for x in proj.loc[r]]
-    st.dataframe(shown, width="stretch", height=36 * (len(shown) + 1) + 4)
+    with sub_model:
+        proj = res["projection"]
+        shown = proj.copy().astype(object)
+        for r in proj.index:
+            fmt = {"Revenue growth": "{:.1%}", "EBIT margin": "{:.1%}", "Discount period": "{:.1f}",
+                   "Discount factor": "{:.3f}"}.get(r, "{:,.0f}")
+            shown.loc[r] = [fmt.format(x) for x in proj.loc[r]]
+        st.dataframe(shown, width="stretch", height=36 * (len(shown) + 1) + 4)
 
-    b1, b2 = st.columns(2)
-    for col, name, r, lbl, val in [
-        (b1, "Perpetuity growth method", pg, "Implied EV/EBITDA",
-         lambda r: f"{r['implied_exit_multiple']:.1f}x"),
-        (b2, "Exit multiple method", ex, "Implied perpetuity growth",
-         lambda r: f"{r['implied_perpetuity_growth']:.2%}"),
-    ]:
-        with col:
-            st.markdown(f"**{name}**")
-            if r is None:
-                st.warning("Not defined (WACC ≤ growth).")
-                continue
-            st.table(pd.DataFrame({"": [
-                fmt_mm(res["sum_pv_fcf"]), fmt_mm(r["pv_terminal_value"]), fmt_mm(r["enterprise_value"]),
-                f"{r['tv_pct_of_ev']:.0%}", fmt_mm(-net_debt), fmt_mm(r["equity_value"]),
-                fmt_px(r["per_share"]), val(r)]},
-                index=["PV of FCF", "PV of terminal value", "Enterprise value", "TV % of EV",
-                       "(+) Net cash / (−) net debt", "Equity value", "Implied share price", lbl]))
+        b1, b2 = st.columns(2)
+        for col, name, r, lbl, val in [
+            (b1, "Perpetuity growth method", pg, "Implied EV/EBITDA",
+             lambda r: f"{r['implied_exit_multiple']:.1f}x"),
+            (b2, "Exit multiple method", ex, "Implied perpetuity growth",
+             lambda r: f"{r['implied_perpetuity_growth']:.2%}"),
+        ]:
+            with col:
+                st.markdown(f"**{name}**")
+                if r is None:
+                    st.warning("Not defined (WACC ≤ growth).")
+                    continue
+                st.table(pd.DataFrame({"": [
+                    fmt_mm(res["sum_pv_fcf"]), fmt_mm(r["pv_terminal_value"]), fmt_mm(r["enterprise_value"]),
+                    f"{r['tv_pct_of_ev']:.0%}", fmt_mm(-net_debt), fmt_mm(r["equity_value"]),
+                    fmt_px(r["per_share"]), val(r)]},
+                    index=["PV of FCF", "PV of terminal value", "Enterprise value", "TV % of EV",
+                           "(+) Net cash / (−) net debt", "Equity value", "Implied share price", lbl]))
 
 
 def sens_table(df, col_fmt):
@@ -519,7 +518,7 @@ with tab_ops:
     a1.number_input("Projection years", 3, 10, 5, key=f"yrs_{k}")
     pct_box("Final-year revenue growth (%)", (g0 + tg) / 2, g1_key, container=a1,
             help="Growth fades in a straight line from Year 1 to this.")
-    pct_box("Final-year EBITDA margin (%)", m0, m1_key, container=a2)
+    pct_box("Final-year EBIT margin (%)", m0, m1_key, container=a2)
     pct_box("Tax rate (%)", tax_def, f"tax_{k}", container=a2, help="3-yr effective tax rate")
     pct_box("D&A (% of revenue)", da_def, f"da_{k}", container=a3, help="3-yr average")
     pct_box("CapEx (% of revenue)", capex_def, f"cx_{k}", container=a3, help="3-yr average")

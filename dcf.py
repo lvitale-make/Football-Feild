@@ -15,8 +15,8 @@ class Assumptions:
     years: int = 5
     growth_start: float = 0.08        # revenue growth in year 1
     growth_end: float = 0.04          # revenue growth in final year (linear fade)
-    margin_start: float = 0.25        # EBITDA margin in year 1
-    margin_end: float = 0.25          # EBITDA margin in final year
+    margin_start: float = 0.20        # EBIT margin in year 1
+    margin_end: float = 0.20          # EBIT margin in final year
     tax_rate: float = 0.21
     da_pct: float = 0.04              # D&A as % of revenue
     capex_pct: float = 0.05           # CapEx as % of revenue
@@ -51,9 +51,9 @@ def project(base_revenue: float, a: Assumptions) -> pd.DataFrame:
     revenue = np.array(revenue)
     prior_rev = np.concatenate([[base_revenue], revenue[:-1]])
 
-    ebitda = revenue * margin
+    ebit = revenue * margin
     da = revenue * a.da_pct
-    ebit = ebitda - da
+    ebitda = ebit + da
     taxes = ebit * a.tax_rate
     nopat = ebit - taxes
     capex = revenue * a.capex_pct
@@ -68,9 +68,9 @@ def project(base_revenue: float, a: Assumptions) -> pd.DataFrame:
         "Revenue": revenue,
         "Revenue growth": growth,
         "EBITDA": ebitda,
-        "EBITDA margin": margin,
         "(-) D&A": -da,
         "EBIT": ebit,
+        "EBIT margin": margin,
         "Taxes": -taxes,
         "NOPAT": nopat,
         "(+) D&A": da,
