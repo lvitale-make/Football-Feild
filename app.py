@@ -47,7 +47,7 @@ div[data-testid="stMetricLabel"] p { font-size:.78rem; color:#6B7A90; text-trans
                                      letter-spacing:.05em; font-weight:600; }
 div[data-testid="stMetricValue"] { font-weight:700; color:#14213D; }
 div[data-testid="stNumberInput"] input { font-weight:600; }
-[data-testid="stCaptionContainer"] { color:#7A889C; }
+[data-testid="stCaptionContainer"] { color:#7A889C; margin-top:-.35rem; }
 section[data-testid="stSidebar"] { background:#F7F9FC; border-right:1px solid #E3E8EF; }
 button[data-baseweb="tab"] p { font-weight:600; }
 div[data-testid="stAlert"] { border-radius:10px; }
@@ -300,15 +300,17 @@ hl, hr = st.columns([5, 1], vertical_alignment="bottom")
 label("Key assumptions", hl)
 hr.button("↺ Reset to defaults", on_click=reset_assumptions, width="stretch",
           help="Puts every assumption back to the value pulled from the data")
-c1, c2, c3, c4, c5, c6 = st.columns(6)
-g0 = pct_box("Revenue growth (%)", g0_def, f"g0_{k}", container=c1,
+# Two rows of three, so each box is wide enough to keep its − / + buttons
+c1, c2, c3 = st.columns(3)
+c4, c5, c6 = st.columns(3)
+g0 = pct_box("Revenue growth (%)", g0_def, f"g0_{k}", step=0.5, container=c1,
              help="Year 1 growth. It fades toward the terminal growth rate over the projection.")
 c1.caption(src["g"])
-m0 = pct_box("EBIT margin (%)", m_def, f"m0_{k}", container=c2)
+m0 = pct_box("EBIT margin (%)", m_def, f"m0_{k}", step=0.5, container=c2)
 c2.caption(src["m"])
-wacc = pct_box("WACC (%)", capm_wacc, f"wacc_{k}_{capm_wacc:.5f}", step=0.1, container=c3)
+wacc = pct_box("WACC (%)", capm_wacc, f"wacc_{k}_{capm_wacc:.5f}", step=0.25, container=c3)
 c3.caption("Built in the WACC tab")
-tg = pct_box("Terminal growth (%)", DEFAULT_TG, f"tg_{k}", step=0.1, container=c4)
+tg = pct_box("Terminal growth (%)", DEFAULT_TG, f"tg_{k}", step=0.25, container=c4)
 c4.caption("Long-run inflation + real GDP")
 exit_mult = c5.number_input("Exit multiple (EV/EBITDA)", value=em_def, step=0.5, format="%.1f",
                             key=f"em_{k}_{pctl}_{em_def}")
@@ -376,43 +378,64 @@ if v.size:
                  f"g {tgs[0]:.2%}–{tgs[-1]:.2%} · WACC {waccs[0]:.1%}–{waccs[-1]:.1%}",
                  v.min(), v.max(), pg["per_share"] if pg else None, "Base case", BLUE))
 
+# Pitchbook-style football field: numeric y-axis so rows, bands and median lines line up exactly
 fig = go.Figure()
-ylabels = [f"<b>{b[0]}</b><br><span style='font-size:11px;color:{MUTED}'>{b[1]}</span>" for b in bars]
-for (name_, sub, lo, hi, mark, mark_name, color), yl in zip(bars, ylabels):
-    fig.add_trace(go.Bar(y=[yl], x=[hi - lo], base=[lo], orientation="h",
-                         marker=dict(color=color, line=dict(width=0)), width=0.46, showlegend=False,
+n_rows = len(bars)
+H = 0.30  # half bar height
+for i, (name_, sub, lo, hi, mark, mark_name, color) in enumerate(bars):
+    if i % 2 == 0:  # alternating row shading
+        fig.add_shape(type="rect", xref="paper", x0=0, x1=1, y0=i - 0.5, y1=i + 0.5,
+                      fillcolor="#F6F8FB", line_width=0, layer="below")
+    fig.add_trace(go.Bar(y=[i], x=[hi - lo], base=[lo], orientation="h", width=2 * H,
+                         marker=dict(color=color, line=dict(color="rgba(20,33,61,0.35)", width=1)),
+                         showlegend=False,
                          hovertemplate=f"{name_}<br>Low {fmt_px(lo)} · High {fmt_px(hi)}<extra></extra>"))
-    fig.add_annotation(x=lo, y=yl, text=f"<b>{fmt_px(lo)}</b>", xanchor="right", showarrow=False, xshift=-12,
+    fig.add_annotation(x=lo, y=i, text=fmt_px(lo), xanchor="right", showarrow=False, xshift=-10,
                        font=dict(size=12, color=INK))
-    fig.add_annotation(x=hi, y=yl, text=f"<b>{fmt_px(hi)}</b>", xanchor="left", showarrow=False, xshift=12,
+    fig.add_annotation(x=hi, y=i, text=fmt_px(hi), xanchor="left", showarrow=False, xshift=10,
                        font=dict(size=12, color=INK))
     if mark is not None and np.isfinite(mark):
-        # Median / base case: a diamond on the bar, with its value called out above
-        fig.add_trace(go.Scatter(x=[mark], y=[yl], mode="markers", showlegend=False,
-                                 marker=dict(symbol="diamond", size=15, color="white",
-                                             line=dict(width=2.5, color=INK)),
-                                 hovertemplate=f"{mark_name}: {fmt_px(mark)}<extra></extra>"))
-        fig.add_annotation(x=mark, y=yl, text=f"{mark_name} · <b>{fmt_px(mark)}</b>", showarrow=False,
-                           yshift=27, font=dict(size=11, color=INK),
-                           bgcolor="rgba(255,255,255,0.92)", borderpad=2)
+        # Median / base case: a thick line through the bar, labeled above
+        fig.add_shape(type="line", x0=mark, x1=mark, y0=i - H - 0.06, y1=i + H + 0.06,
+                      line=dict(color="#E0A100", width=5), layer="above")
+        fig.add_annotation(x=mark, y=i + H + 0.06, yanchor="bottom", showarrow=False,
+                           text=f"{mark_name}: <b>{fmt_px(mark)}</b>", font=dict(size=11, color=INK))
 if price:
-    fig.add_vline(x=price, line_dash="dot", line_width=2, line_color="#C8102E")
-    fig.add_annotation(x=price, y=1.0, yref="paper", yanchor="bottom", showarrow=False,
-                       text=f"<b>Current {fmt_px(price)}</b>", font=dict(size=11, color="white"),
-                       bgcolor="#C8102E", borderpad=4)
+    fig.add_shape(type="line", x0=price, x1=price, y0=-0.5, y1=n_rows - 0.5,
+                  line=dict(color="#B3122E", width=1.5, dash="dash"), layer="above")
+    fig.add_annotation(x=price, y=n_rows - 0.5, yanchor="bottom", showarrow=False,
+                       text=f"<b>Current: {fmt_px(price)}</b>", font=dict(size=11, color="#B3122E"))
 xs = [x for b in bars for x in b[2:4]] + ([price] if price else [])
 if xs:
     span = (max(xs) - min(xs)) or max(xs) * 0.2
-    fig.update_xaxes(range=[max(0, min(xs) - span * 0.25), max(xs) + span * 0.25])
-fig.update_layout(height=150 + 110 * len(bars), margin=dict(l=10, r=40, t=80, b=40),
-                  plot_bgcolor="white", paper_bgcolor="white", bargap=0.5,
-                  font=dict(family="Inter, sans-serif", color=INK, size=12),
-                  title=dict(text="<b>Valuation Summary</b>  <span style='font-size:12px;color:#6B7A90'>"
-                                  "Implied value per share ($)</span>", x=0, y=0.98, font=dict(size=15)))
-fig.update_xaxes(showgrid=True, gridcolor="#EEF1F5", tickprefix="$", zeroline=False, showline=True,
-                 linecolor="#D5DCE6", ticks="outside", tickcolor="#D5DCE6")
-fig.update_yaxes(showline=False, ticks="", automargin=True)
+    fig.update_xaxes(range=[max(0, min(xs) - span * 0.22), max(xs) + span * 0.22])
+fig.update_yaxes(tickmode="array", tickvals=list(range(n_rows)),
+                 ticktext=[f"<b>{b[0]}</b><br><span style='font-size:10.5px;color:{MUTED}'>{b[1]}</span>"
+                           for b in bars],
+                 range=[-0.5, n_rows - 0.5 + 0.45], showgrid=False, zeroline=False, ticks="",
+                 automargin=True, fixedrange=True)
+fig.update_xaxes(showgrid=True, gridcolor="#E6EAF0", griddash="dot", tickprefix="$", zeroline=False,
+                 showline=True, linecolor=INK, linewidth=1, ticks="outside", tickcolor=INK,
+                 tickfont=dict(size=11), fixedrange=True)
+fig.update_layout(height=130 + 105 * n_rows, margin=dict(l=10, r=50, t=20, b=40), bargap=0,
+                  plot_bgcolor="white", paper_bgcolor="white",
+                  font=dict(family="Inter, sans-serif", color=INK, size=12))
+
+st.markdown(
+    f"<div style='display:flex;justify-content:space-between;align-items:baseline;"
+    f"border-bottom:2px solid {NAVY};padding-bottom:6px;margin-top:1.2rem'>"
+    f"<span style='font-weight:700;font-size:1.05rem;color:{INK}'>Valuation Summary</span>"
+    f"<span style='font-size:.8rem;color:{MUTED}'>Implied value per share ($)</span></div>",
+    unsafe_allow_html=True)
 st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+src_bits = ["Company financials: SEC EDGAR", "Market data: Yahoo Finance"]
+if rf_live:
+    src_bits.append("Risk-free rate: FRED")
+src_bits.append("ERP: Damodaran (NYU Stern)")
+st.markdown(f"<div style='font-size:.75rem;color:{MUTED};border-top:1px solid #E3E8EF;padding-top:6px;"
+            f"margin-top:-8px'>Source: {'; '.join(src_bits)}. Exit multiple bar spans the peer 25th–75th "
+            f"percentile EV/EBITDA; perpetuity bar spans the WACC and terminal growth sensitivity.</div>",
+            unsafe_allow_html=True)
 
 # What the market is pricing in
 if price:
